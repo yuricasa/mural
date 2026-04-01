@@ -35,7 +35,7 @@ Os demais requisitos são instalados automaticamente pelo `install.sh`.
 
 ```bash
 git clone https://github.com/yuricasa/mural
-cd clipboard-manager
+cd mural
 bash install.sh
 ```
 
