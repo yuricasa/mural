@@ -26,11 +26,10 @@ sudo apt install -y \
 
 echo "      Pacotes instalados OK"
 
-# 2. Configura ydotool para auto-paste em apps Wayland nativos
-echo "[2/5] Configurando ydotool (auto-paste Wayland)..."
+# 2. Configura auto-paste Wayland (/dev/uinput e ydotoold)
+echo "[2/5] Configurando auto-paste Wayland..."
 
-# ydotool 0.x acessa /dev/uinput diretamente, sem daemon.
-# Garante que o usuário tem permissão via grupo 'input' ou udev rule.
+# Garante que o usuário tem permissão ao /dev/uinput (VirtualKeyboard e ydotool)
 if groups "$USER" | grep -qw input; then
     echo "      Usuário já está no grupo input"
 elif getfacl /dev/uinput 2>/dev/null | grep -q "user:$USER:rw"; then
@@ -40,6 +39,15 @@ else
     echo "      Usuário adicionado ao grupo input (efetivo após logout/login)"
 fi
 
+# Instala e habilita o daemon do ydotool (obrigatório a partir do ydotool 1.x / Ubuntu 24.04+)
+if sudo apt install -y ydotoold 2>/dev/null; then
+    systemctl --user enable --now ydotoold.service 2>/dev/null && \
+        echo "      ydotoold habilitado OK" || \
+        echo "      ydotoold instalado (será iniciado no próximo login)"
+else
+    echo "      ydotoold não disponível nesta versão do Ubuntu — auto-paste via /dev/uinput apenas"
+fi
+
 # 3. Cria a entrada .desktop para o app aparecer nos aplicativos
 echo "[3/5] Criando entrada de aplicativo..."
 mkdir -p "$USER_HOME/.local/share/applications"
@@ -47,7 +55,7 @@ cat > "$USER_HOME/.local/share/applications/clipboard-manager.desktop" << EOF
 [Desktop Entry]
 Name=Gerenciador de Clipboard
 Comment=Histórico da área de transferência
-Exec=/usr/bin/python3 $PROJECT_DIR/main.py
+Exec=env GDK_BACKEND=x11 /usr/bin/python3 $PROJECT_DIR/main.py
 Icon=edit-paste
 Type=Application
 Categories=Utility;
@@ -81,6 +89,10 @@ echo "      OK"
 echo "[6/6] Registrando atalho de teclado Super+V..."
 SCRIPT_PATH="$PROJECT_DIR/scripts/toggle-clipboard.sh"
 chmod +x "$SCRIPT_PATH"
+
+# Remove o Super+V nativo do GNOME (abre painel de notificações por padrão)
+gsettings set org.gnome.shell.keybindings toggle-message-tray "[]"
+echo "      Atalho nativo Super+V (notificações) removido"
 
 # Verifica atalhos personalizados existentes e adiciona sem sobrescrever
 EXISTING=$(gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings 2>/dev/null || echo "@as []")

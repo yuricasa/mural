@@ -1,9 +1,19 @@
 import gi
 gi.require_version('Gtk', '3.0')
+gi.require_version('GdkX11', '3.0')
 from gi.repository import Gtk, Gdk, GLib, Pango, GdkPixbuf
 
+try:
+    from gi.repository import GdkX11
+    _GDKX11_AVAILABLE = True
+except ImportError:
+    _GDKX11_AVAILABLE = False
+
 from clipboard_manager import database
-from clipboard_manager.monitor import write_to_clipboard, write_image_to_clipboard, try_auto_paste
+from clipboard_manager.monitor import (
+    write_to_clipboard, write_image_to_clipboard,
+    try_auto_paste, get_focused_app_class, get_paste_key,
+)
 
 
 class ClipboardWindow(Gtk.Window):
@@ -16,6 +26,7 @@ class ClipboardWindow(Gtk.Window):
         super().__init__(title="Área de Transferência")
         self._app = app
         self._paste_key = "ctrl+v"
+        self._auto_paste = True
         self._setup_window()
         self._setup_ui()
         self._refresh_list()
@@ -245,8 +256,8 @@ class ClipboardWindow(Gtk.Window):
         database.add_item(row.item_content, row.item_type)
         self.hide()
 
-        # Aguarda o foco retornar à janela anterior, depois cola
-        GLib.timeout_add(10, self._do_auto_paste)
+        if self._auto_paste:
+            GLib.timeout_add(10, self._do_auto_paste)
 
     def _do_auto_paste(self):
         try_auto_paste(self._paste_key)
@@ -302,7 +313,8 @@ class ClipboardWindow(Gtk.Window):
                     write_to_clipboard(row.item_content)
                 database.add_item(row.item_content, row.item_type)
                 self.hide()
-                GLib.timeout_add(10, self._do_auto_paste)
+                if self._auto_paste:
+                    GLib.timeout_add(10, self._do_auto_paste)
             return True
 
         # Setas movem a seleção para cima/baixo
@@ -335,18 +347,32 @@ class ClipboardWindow(Gtk.Window):
     # Mostrar/esconder                                                     #
     # ------------------------------------------------------------------ #
 
-    def toggle(self):
+    def toggle(self, auto_paste: bool = True):
         """Alterna visibilidade da janela."""
         if self.get_visible():
             self.hide()
         else:
-            self._paste_key = "ctrl+v"
+            self._auto_paste = auto_paste
+            # Detecta o app em foco ANTES de mostrar a janela (enquanto o foco ainda é do app anterior)
+            self._paste_key = get_paste_key(get_focused_app_class()) if auto_paste else "ctrl+v"
             self._search.set_text("")
             self.refresh_list()
             self._position_near_cursor()
             self.show_all()
-            self.present()
+            self._present_with_timestamp()
             GLib.timeout_add(50, self._focus_search)
+
+    def _present_with_timestamp(self):
+        """Traz a janela ao foco com timestamp X11 válido, contornando o focus-stealing prevention do GNOME."""
+        gdk_win = self.get_window()
+        if _GDKX11_AVAILABLE and gdk_win is not None:
+            try:
+                ts = GdkX11.x11_get_server_time(gdk_win)
+                self.present_with_time(ts)
+                return
+            except Exception:
+                pass
+        self.present()
 
     def _position_near_cursor(self):
         """

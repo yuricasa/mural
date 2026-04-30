@@ -9,7 +9,7 @@ import subprocess
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, Gdk, GLib, GdkPixbuf
 
-POLL_INTERVAL_MS = 500
+POLL_INTERVAL_MS = 150
 
 
 class ClipboardMonitor:
@@ -26,16 +26,38 @@ class ClipboardMonitor:
         self._last_text = None
         self._last_image_hash = None
         self._timer_id = None
+        self._owner_change_id = None
         self._pending = False
+        self._needs_recheck = False
         self._clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
 
     def start(self):
+        # owner-change via XFixes (X11/XWayland): notifica todos os clientes
+        # independente de foco. Funciona porque o app roda com GDK_BACKEND=x11;
+        # o protocolo Wayland nativo só entrega o evento a clientes em foco.
+        self._owner_change_id = self._clipboard.connect(
+            "owner-change", self._on_owner_change
+        )
+        # Timer como fallback: captura imagens e protege contra eventos perdidos
         self._timer_id = GLib.timeout_add(POLL_INTERVAL_MS, self._check)
 
     def stop(self):
+        if self._owner_change_id is not None:
+            self._clipboard.disconnect(self._owner_change_id)
+            self._owner_change_id = None
         if self._timer_id is not None:
             GLib.source_remove(self._timer_id)
             self._timer_id = None
+
+    def _on_owner_change(self, clipboard, event):
+        """Disparado pelo GTK quando o clipboard muda (event-driven, sem polling)."""
+        if not self._pending:
+            self._pending = True
+            self._clipboard.request_targets(self._got_targets, None)
+        else:
+            # Mudança ocorreu enquanto uma requisição async estava em voo;
+            # agenda nova checagem ao término da atual.
+            self._needs_recheck = True
 
     def _check(self) -> bool:
         if not self._pending:
@@ -66,6 +88,13 @@ class ClipboardMonitor:
             clipboard.request_text(self._got_text, None)
         else:
             self._pending = False
+            self._flush_recheck()
+
+    def _flush_recheck(self):
+        """Se houve mudança durante requisição em voo, dispara nova checagem."""
+        if self._needs_recheck:
+            self._needs_recheck = False
+            self._check()
 
     def _got_text(self, clipboard, text, data):
         self._pending = False
@@ -73,10 +102,12 @@ class ClipboardMonitor:
             self._last_text = text
             self._last_image_hash = None
             self._callback("text", text)
+        self._flush_recheck()
 
     def _got_image(self, clipboard, pixbuf, data):
         self._pending = False
         if pixbuf is None:
+            self._flush_recheck()
             return
         # Usa hash dos pixels para detectar mudança (evita salvar a mesma imagem duas vezes)
         img_hash = hashlib.md5(pixbuf.get_pixels()).hexdigest()
@@ -84,6 +115,7 @@ class ClipboardMonitor:
             self._last_image_hash = img_hash
             self._last_text = None
             self._callback("image", pixbuf)
+        self._flush_recheck()
 
 
 # ------------------------------------------------------------------ #
@@ -95,7 +127,9 @@ def write_to_clipboard(text: str) -> bool:
     try:
         clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         clipboard.set_text(text, -1)
-        clipboard.store()
+        # Sem clipboard.store(): o app roda como daemon, a seleção persiste enquanto
+        # o processo estiver vivo. store() executa um loop GTK interno aguardando o
+        # clipboard manager, o que pode bloquear a janela de responder a eventos.
         return True
     except Exception:
         return False
@@ -107,7 +141,6 @@ def write_image_to_clipboard(image_path: str) -> bool:
         pixbuf = GdkPixbuf.Pixbuf.new_from_file(image_path)
         clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         clipboard.set_image(pixbuf)
-        clipboard.store()
         return True
     except Exception:
         return False

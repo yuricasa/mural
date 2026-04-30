@@ -45,7 +45,7 @@ class SystemTray:
         menu = Gtk.Menu()
 
         item_show = Gtk.MenuItem(label="Mostrar histórico")
-        item_show.connect("activate", lambda _: self._app.toggle_window())
+        item_show.connect("activate", lambda _: self._app.toggle_window(auto_paste=False))
         menu.append(item_show)
 
         menu.append(Gtk.SeparatorMenuItem())

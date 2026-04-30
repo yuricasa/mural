@@ -77,10 +77,10 @@ class ClipboardApp:
             print(f"[app] Erro ao salvar imagem: {e}")
             return None
 
-    def toggle_window(self):
+    def toggle_window(self, auto_paste: bool = True):
         """Mostra ou esconde a janela principal."""
         if self.window:
-            self.window.toggle()
+            self.window.toggle(auto_paste=auto_paste)
 
     def quit(self):
         """Encerra o aplicativo."""

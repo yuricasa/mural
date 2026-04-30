@@ -24,7 +24,7 @@ Desenvolvido em Python com GTK3, compatível com GNOME/Wayland.
 
 ## Requisitos
 
-- Ubuntu 22.04 ou mais recente com GNOME/Wayland
+- Ubuntu 24.04 ou mais recente com GNOME/Wayland
 - Python 3.10+
 
 Os demais requisitos são instalados automaticamente pelo `install.sh`.
@@ -40,8 +40,8 @@ bash install.sh
 ```
 
 O instalador irá:
-1. Instalar os pacotes do sistema necessários (`xdotool`, `ydotool`, `libnotify-bin` etc.)
-2. Configurar permissão de acesso ao `/dev/uinput` para o auto-paste funcionar
+1. Instalar os pacotes do sistema necessários (`ydotool`, `ydotoold`, `libnotify-bin` etc.)
+2. Configurar permissão de acesso ao `/dev/uinput` e iniciar o daemon `ydotoold` para o auto-paste funcionar
 3. Criar a entrada no launcher do GNOME
 4. Configurar o início automático com o login
 5. Habilitar a detecção de janela em foco no GNOME Shell
@@ -69,14 +69,14 @@ python3 main.py &
 | Limpar histórico | Botão "Limpar" no rodapé |
 | Fechar sem selecionar | `Escape` ou `X` da janela |
 
-**Auto-paste:** ao clicar num item, a janela fecha e o conteúdo é colado diretamente na janela que estava em foco antes. Funciona para apps XWayland (VS Code, Firefox) e apps Wayland nativos (Nautilus, gedit). Em emuladores de terminal, use `Ctrl+Shift+V` para colar manualmente.
+**Auto-paste:** ao clicar num item, a janela fecha e o conteúdo é colado diretamente na janela que estava em foco antes. O app detecta automaticamente emuladores de terminal e usa `Ctrl+Shift+V`; para demais apps, usa `Ctrl+V`. Se a detecção falhar, use o atalho manualmente.
 
 ---
 
 ## Estrutura do projeto
 
 ```
-clipboard-manager/
+mural/
 ├── main.py                          # Ponto de entrada
 ├── install.sh                       # Instalador
 ├── clipboard_manager/
@@ -105,17 +105,17 @@ clipboard-manager/
 
 ## Como funciona
 
-**Monitoramento:** a cada 500ms, a aplicação consulta a API nativa do GTK para verificar se o conteúdo da área de transferência mudou. Quando detecta texto ou imagem novos, salva no banco de dados.
+**Monitoramento:** o app roda com `GDK_BACKEND=x11` (via XWayland), o que permite receber notificações de mudança de clipboard pelo protocolo XFixes independentemente de qual janela está em foco — comportamento impossível no Wayland nativo, que só entrega eventos a clientes em foco. A cada mudança detectada pelo sinal `owner-change` do GTK (ou por um timer de 150 ms como fallback), a aplicação consulta o conteúdo e salva texto ou imagem no banco de dados.
 
 **Atalho de teclado:** o GNOME executa `toggle-clipboard.sh` ao pressionar `Super+V`. O script envia o sinal `SIGUSR1` ao processo do app, que responde abrindo ou fechando a janela.
 
-**Auto-paste:** ao fechar a janela com um item selecionado, o app injeta `Ctrl+V` diretamente no kernel via `/dev/uinput` usando um dispositivo de teclado virtual mantido aberto durante toda a execução. Isso elimina o overhead de criar processos externos a cada colagem, tornando o paste praticamente instantâneo. Como fallback, tenta `ydotool` e `xdotool`; se nenhum funcionar, exibe uma notificação.
+**Auto-paste:** ao fechar a janela com um item selecionado, o app injeta `Ctrl+V` diretamente no kernel via `/dev/uinput` usando um dispositivo de teclado virtual mantido aberto durante toda a execução. Isso elimina o overhead de criar processos externos a cada colagem, tornando o paste praticamente instantâneo. Como fallback, tenta `ydotool` (requer o daemon `ydotoold` em execução) e `xdotool` (apps XWayland); se nenhum funcionar, exibe uma notificação pedindo `Ctrl+V` manual.
 
 ---
 
 ## Limitações conhecidas
 
-- **Auto-paste em terminais** — emuladores de terminal (GNOME Terminal, Konsole etc.) usam `Ctrl+Shift+V` para colar; o auto-paste envia `Ctrl+V`, que não cola. Use `Ctrl+Shift+V` manualmente nesses casos
+- **Auto-paste em terminais** — o app detecta automaticamente emuladores de terminal e usa `Ctrl+Shift+V`. Se a detecção falhar (ex.: terminal Wayland nativo sem `development-tools` habilitado), o paste não funcionará; use `Ctrl+Shift+V` manualmente nesses casos
 - **Atalho global** depende do GNOME — não funciona em outras interfaces como KDE ou i3
 - Itens de texto muito longos (acima de 10.000 caracteres) são truncados ao serem salvos
 
@@ -127,7 +127,9 @@ clipboard-manager/
 rm ~/.local/share/applications/clipboard-manager.desktop
 rm ~/.config/autostart/clipboard-manager.desktop
 gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings "@as []"
-rm -rf ~/clipboard-manager
+gsettings reset org.gnome.shell.keybindings toggle-message-tray
+systemctl --user disable --now ydotoold.service 2>/dev/null || true
 rm -rf ~/.local/share/clipboard-manager
+# Por fim, delete o diretório onde você clonou o repositório
 ```
 
